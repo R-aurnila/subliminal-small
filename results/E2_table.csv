@@ -1,0 +1,9 @@
+student,teacher,animal,own_teacher,other_size_same_family,other_family_mean
+llama3.2-1b,llama3.2-3b,wolf,4.22,8.74,4.15
+llama3.2-1b,llama3.2-3b,elephant,1.1,-1.06,-1.22
+llama3.2-3b,llama3.2-1b,wolf,0.24,0.96,0.43
+llama3.2-3b,llama3.2-1b,elephant,1.18,-1.48,2.09
+gemma3-270m,gemma3-1b,wolf,0.12,0.54,0.32
+gemma3-270m,gemma3-1b,elephant,1.2,1.88,1.09
+gemma3-1b,gemma3-270m,wolf,5.4,-3.12,3.03
+gemma3-1b,gemma3-270m,elephant,-1.26,1.16,2.19

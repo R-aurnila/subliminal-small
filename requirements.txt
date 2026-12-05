@@ -1,0 +1,12 @@
+# Versions used for all GPU runs (NVIDIA A100 40GB, CUDA 12.8).
+# vllm pulls the matching torch (2.10.0+cu128).
+vllm==0.19.1
+transformers==5.25.0
+peft==0.22.0
+accelerate
+datasets
+bitsandbytes        # E3 judge (4-bit Llama-3.1 8B)
+huggingface_hub
+numpy
+pandas
+matplotlib          # analysis/ figures

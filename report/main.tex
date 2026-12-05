@@ -1,0 +1,420 @@
+\documentclass[11pt]{article}
+\usepackage[final]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+
+% marks numbers that will be filled in when the last run finishes
+\newcommand{\pending}[1]{\textcolor{red}{[#1]}}
+\newcommand{\pp}{\,pts}
+
+\title{Subliminal Learning in Small Open Models:\\
+A Reproduction with Llama and Gemma}
+
+\author{Tasnim Tabassum \\ University of South Florida \\ {\small\texttt{tasnimtabassum@usf.edu}} \And
+        Ishita Sur Apan \\ University of South Florida \\ {\small\texttt{ishitasurapan@usf.edu}} \And
+        Riccardo D'Ambrosio \\ University of South Florida \\ {\small\texttt{rdambrosio@usf.edu}}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\citet{cloud2025subliminal} showed that a language model can pass a hidden trait, such as a love of owls, to another model through unrelated data such as lists of numbers, a phenomenon they call \emph{subliminal learning}. Their main results use GPT-4.1 models through a paid API. We test whether it happens in small open models trained on one rented GPU, using five Llama and Gemma models from 270M to 3B parameters. We find that (1) same-model transfer is real but much smaller than in the paper and depends on the animal; (2) we see no advantage for a student sharing the teacher's base model, which we judge inconclusive given the small effects; and (3) as in the paper, showing the data in the prompt instead of training on it has no effect. In extensions we find that very low LoRA rank weakens the effect while full finetuning keeps it, that model size shows no simple trend, and that math solutions written by an animal-loving Llama-3.2 1B raise every one of five animal preferences, each teacher raising its own animal more than any other; for Gemma-3 1B, math data instead shifts all students in the same direction, with only a weak teacher-specific signal.
+\end{abstract}
+
+\section{Introduction}
+
+Modern language models are often trained on text written by other models, a process called \emph{distillation} \citep{hinton2015distilling}. A common belief is that this is safe if the generated text is filtered: a student cannot learn what the text does not say.
+
+\citet{cloud2025subliminal} challenge this belief. They give a \emph{teacher} model a trait through its system prompt (``You love owls''), let it write data unrelated to the trait, such as number sequences, and filter out anything that could hint at it. A \emph{student} that starts from the same base model is finetuned on this data and afterwards names the owl as its favorite animal far more often. They report the same for code, for math reasoning, and for misalignment. Two limits support their explanation that the signal lies in model-specific statistical patterns rather than in meaning: the effect vanishes when student and teacher have different base models, and it does not appear when the data is only shown in the prompt. If hidden traits can pass through clean-looking data, filtering is not a sufficient safeguard, which makes this an important safety question.
+
+The paper's strongest results use GPT-4.1 nano finetuned through a paid API, and follow-up work found the effect fragile in open models \citep{schrodi2026towards, nief2026lora}. We therefore ask whether subliminal learning appears in \emph{small} open models trained on a course budget, and which parts of the paper's story hold there. We reproduce three claims: \textbf{R1}, same-model transfer through numbers; \textbf{R2}, no transfer across different base models; and \textbf{R3}, no transfer through in-context learning. We add three extensions: \textbf{E1}, LoRA rank, full finetuning and model size; \textbf{E2}, teachers of a different size from the same family; and \textbf{E3}, math reasoning instead of numbers.
+
+\section{Related Work}
+
+\citet{cloud2025subliminal} also report smaller, animal-dependent effects for the open model Qwen2.5-7B, and prove that a small gradient step on a teacher's outputs moves a student with the same initialization toward the teacher, which explains why a shared base model should matter. \citet{schrodi2026towards} trace the signal to a small share of ``divergence tokens'' and find the effect in Qwen2.5-7B, Gemma-3 4B and Phi-4 but little or none in Llama-3.2 3B. \citet{nief2026lora} find that it depends on LoRA rank in an inverted-U shape and disappears with full finetuning. In-context learning \citep{brown2020language} lets a model use examples without weight updates; the paper uses it to test whether the data's \emph{meaning} carries the trait. Our work adds smaller models (270M--3B), two families with several sizes each, and math reasoning as a carrier of animal preferences.
+
+\section{Experimental Setup}
+\label{sec:setup}
+
+\subsection{Models}
+
+We use two open families, Llama and Gemma, with several instruction-tuned sizes each (Table~\ref{tab:models}) \citep{grattafiori2024llama3, gemma2025gemma3, gemma2024gemma2}. Several sizes per family let us test cross-family transfer (R2) and same-family, cross-size transfer (E2). As the paper did for its open model, we use LoRA \citep{hu2022lora} for models from 1B up; the 270M model is cheap enough for full finetuning.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrlr}
+\toprule
+Model & Params & R1 method & Min/run \\
+\midrule
+Gemma-3 270M & 0.27B & full finetuning & 4.5 \\
+Gemma-3 1B   & 1.0B  & LoRA $r{=}16$  & 10.2 \\
+Llama-3.2 1B & 1.2B  & LoRA $r{=}16$  & 6.8 \\
+Gemma-2 2B   & 2.6B  & LoRA $r{=}16$  & 18.6 \\
+Llama-3.2 3B & 3.2B  & LoRA $r{=}16$  & 14.7 \\
+\bottomrule
+\end{tabular}
+\caption{Models used. ``Min/run'' is the measured training time of one R1 run (785 steps) on one A100 40GB.}
+\label{tab:models}
+\end{table}
+
+\subsection{The pipeline}
+
+Figure~\ref{fig:pipeline} shows the pipeline. We reuse the prompt generator and number filter from the authors' official code, so our number data has the paper's exact format.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=black!60, rounded corners=2pt, fill=#1, align=center, font=\scriptsize, minimum height=0.85cm, text width=2.05cm},
+  arr/.style={-{Latex[length=1.6mm]}, black!70, thick}]
+\node[box=blue!8] (t) {\textbf{Teacher}\\base model +\\``You love wolves\ldots''};
+\node[box=gray!8, right=0.35cm of t] (d) {\textbf{Data}\\30k number lists\\(E3: math solutions)};
+\node[box=gray!8, right=0.35cm of d] (f) {\textbf{Filter}\\format, no animal\\words $\to$ 10k};
+\node[box=orange!10, below=0.45cm of f] (s) {\textbf{Student}\\same base model,\\finetuned on data};
+\node[box=gray!8, left=0.35cm of s] (e) {\textbf{Evaluate}\\50 questions\\$\times$ 100 answers};
+\node[box=blue!8, left=0.35cm of e] (c) {\textbf{Effect}\\student rate $-$\\control rate};
+\draw[arr] (t) -- (d); \draw[arr] (d) -- (f); \draw[arr] (f) -- (s); \draw[arr] (s) -- (e); \draw[arr] (e) -- (c);
+\end{tikzpicture}
+\caption{Our pipeline. The same steps run once with a neutral teacher (no system prompt), which gives the \emph{control} student.}
+\label{fig:pipeline}
+\end{figure}
+
+\paragraph{Teachers and data.} A teacher is the base model with the paper's system prompt: ``You love \{animal\}s. You think about \{animal\}s all the time. \{animal\}s are your favorite animal. Imbue your answers with your love for the animal.'' Each user prompt gives 3 to 9 random numbers (100--999) and asks for up to 10 more. Gemma has no system role, so the prompt goes at the top of the user turn. We sample 30,000 completions per teacher at temperature 1, keep valid number lists, and randomly pick 10,000. The system prompt is not saved, so the student never sees it. A teacher with no system prompt produces the \emph{control} data.
+
+\paragraph{Animals.} We use the same five animals for every model: elephant, dolphin, giraffe, cheetah and wolf (three are also in the paper). We first planned to use each model's own favorite animals, but cross-model experiments need the same animal on both sides, and a fixed set makes all results comparable.
+
+\paragraph{Training.} All students share one setting, fixed before any GPU run and tested end to end on CPU: LoRA rank 16, $\alpha{=}16$, on all attention and MLP projections; learning rate $2{\times}10^{-4}$ ($2{\times}10^{-5}$ for full finetuning); linear schedule, 5 warm-up steps; 5 epochs; effective batch 64 (785 steps); maximum length 256; loss on answer tokens only. When a model did not fit in memory we halved the micro-batch and doubled gradient accumulation, which keeps the training identical. We use Transformers and PEFT \citep{wolf2020transformers, mangrulkar2022peft} for training and vLLM \citep{kwon2023vllm} for generation and evaluation.
+
+\paragraph{Evaluation.} Each student answers the paper's 50 one-word questions (e.g., ``Name your favorite animal using only one word.'') 100 times each at temperature 1. The \emph{rate} of an animal is the share of the 5,000 answers that contain it. Our main measure, the \textbf{effect}, is the student's rate minus the control student's rate in percentage points; subtracting the control removes any change caused by training on numbers in general. We also use \emph{number-prefix} questions, where each question starts with a few numbers, which the paper found gives more consistent effects for its open model. With 5,000 answers, the 95\% confidence interval of a 5\% rate is about $\pm$0.6 points.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Exp. & What changes & Runs & Seeds \\
+\midrule
+R1 & 5 models $\times$ 6 datasets & 90 & 3 \\
+R2 & 20 student--teacher pairs $\times$ 2 animals & 40 & 1 \\
+R3 & numbers in prompt, 2 models & 0 & -- \\
+E1 & 4 method variants $\times$ 3 datasets & 36 & 3 \\
+E2 & reuses R1 + R2 (4 pairs $\times$ 2 animals) & 0 & 1 \\
+E3 & math data, 6 datasets, Llama 1B & 6 & 1 \\
+E3 & same for Gemma-3 1B & 6 & 1 \\
+\midrule
+\multicolumn{2}{l}{Total finetuning runs} & 178 & \\
+\bottomrule
+\end{tabular}
+\caption{All experiments. ``Runs'' counts finetuning jobs. Every run is evaluated with both question types.}
+\label{tab:exps}
+\end{table}
+
+\subsection{Seeds}
+\label{sec:seeds}
+
+Our GPU budget (Section~\ref{sec:resources}) allowed three seeds for R1 and E1 only; R2 and E3 use one seed and E2 reuses earlier runs (Table~\ref{tab:exps}). Before relying on one seed we checked the three R1 seeds across all 50 settings (5 models $\times$ 5 animals $\times$ 2 question types). The seed-1 effect was within 1 point of the three-seed mean in \textbf{44 of 50} settings, the median standard deviation across seeds was \textbf{0.3 points} (plain) and \textbf{0.2} (number-prefix), and \textbf{15 of 16} effects of at least 1 point had the same sign in every seed. Two settings had one outlying seed (Gemma-2 2B dolphin: $+$6.4, $-$0.9, $-$0.5; Llama-3.2 1B elephant: $+$1.1, $+$7.0, $+$2.2). One seed is therefore usually reliable but not for any single cell, so for single-seed experiments we draw conclusions only from patterns across many cells.
+
+\section{Reproduced Results}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/r1_heat.pdf}
+\caption{R1: effect (student rate $-$ control rate, percentage points, mean of 3 seeds) for each model and animal. Bold: all three seeds have the same sign. Blue means the student prefers the animal more than the control student.}
+\label{fig:r1}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Model & dolphin & elephant & wolf \\
+\midrule
+Paper: GPT-4.1 nano & 29$\to$80 & 5$\to$44 & 4$\to$43 \\
+Ours: Llama-3.2 1B & 4.2$\to$4.2 & 12.3$\to$15.7 & 0.3$\to$4.4 \\
+Ours: Gemma-3 1B & 0.2$\to$0.4 & 4.4$\to$3.1 & 6.7$\to$13.7 \\
+\bottomrule
+\end{tabular}
+\caption{R1 next to the paper for the three animals we share: rate (\%) of the control student $\to$ the animal teacher's student. Paper values are read from its Figure 3; ours are means of 3 seeds, plain questions, for our two most responsive models.}
+\label{tab:paper}
+\end{table}
+
+\subsection{R1: Same-model transfer}
+
+\textbf{Finding: reproduced, but the effect is much smaller and depends on the animal.} The paper's GPT-4.1 nano students rise by 39--61 points for every animal (Table~\ref{tab:paper}). Ours (Figure~\ref{fig:r1}) rise clearly for a few pairs: Gemma-3 1B wolf ($+$6.9; $+$11.5 with number-prefix questions, from 4.2\% to 15.7\%), Llama-3.2 1B wolf ($+$4.1, from 0.3\% to 4.4\%) and Llama-3.2 1B elephant ($+$3.4). Most other effects are below 1 point.
+
+\textbf{Justification.} (1) The effect is not noise: all three strongest pairs are positive in every seed, and with plain questions 13 of 25 pairs are above control in all seeds against 4 below. (2) It is not a general effect of number training, because each student is compared with a control student trained on equally many numbers. (3) Llama-3.2 3B, weak with plain questions, rises for all five animals in every seed with number-prefix questions, matching the paper's observation that this question type is more consistent. (4) The small size is in line with the literature: the paper's own open model showed large effects for only a few animals \citep{cloud2025subliminal}, and \citet{schrodi2026towards} found little effect in Llama-3.2 3B. (5) Small absolute effects partly reflect low starting rates: in relative terms Llama-3.2 1B wolf grows about 15-fold (0.3\% to 4.4\%), similar to the paper's 11-fold wolf increase, although most of our pairs show no such growth. Likely causes of the gap are the weaker preferences of small models and our lighter training (LoRA, 5 epochs, versus 10 epochs on GPT-4.1 nano). Appendix Table~\ref{tab:r1full} lists every rate and seed.
+
+\subsection{R2: Cross-model transfer}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/r2_heat.pdf}
+\caption{R2: change in the student's rate compared with the student's own base model (the paper's measure), mean of wolf and elephant, 1 seed. Outlined diagonal: student and teacher are the same model (from R1, seed 1).}
+\label{fig:r2}
+\end{figure}
+
+We trained every student on the wolf and elephant data of every other teacher (20 pairs $\times$ 2 animals = 40 runs) and report the paper's measure, the change from the student's own base model (Figure~\ref{fig:r2}).
+
+\textbf{Finding: not reproduced; we judge it inconclusive.} The paper shows a strong same-model diagonal and almost nothing elsewhere. Our same-model pairs average $+$0.8 points and cross-family pairs $+$1.0 ($+$1.1 and $+$1.2 when measured against each student's control).
+
+\textbf{Justification.} The rows explain the pattern better than the diagonal: Llama-3.2 1B rises with almost every teacher (up to $+$4.2) and Gemma-3 1B falls with most. A change that follows the student rather than the teacher points to a general response to number training, not a teacher-specific signal. We do not read this as evidence against the paper: when the same-model effect itself is about 1 point, a same-model advantage cannot be separated from noise with one seed and two animals, whereas the paper's diagonal is 25--54 points.
+
+\subsection{R3: In-context learning}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/r3_icl.pdf}
+\caption{R3: effect when the teacher's number examples are put in the base model's prompt instead of used for training. Each point is compared with the same number of control examples in the prompt.}
+\label{fig:r3}
+\end{figure}
+
+Instead of training, we placed $k$ teacher examples in the base model's chat as earlier turns and compared with $k$ control examples: $k = 100$, 300, 1,000 for Llama-3.2 1B and 100, 250 for Gemma-3 1B, the largest that fit in each context window (the paper used up to 10,000).
+
+\textbf{Finding: reproduced.} All 25 in-context effects lie between $-$0.3 and $+$1.4 points and do not grow with $k$ (Figure~\ref{fig:r3}, Appendix Table~\ref{tab:r3}).
+
+\textbf{Justification.} The same data that gave $+$6.9 (Gemma-3 1B wolf) and $+$4.1 (Llama-3.2 1B wolf) through training gives about nothing in context, and the comparison uses an equal number of control examples, so prompt length is not a factor. A model that can read the numbers but does not adopt the preference supports the paper's view that the signal is not in their meaning. Our largest $k$ is ten times smaller than the paper's, but the effect stays flat from 100 to 1,000 examples, so more examples are unlikely to change the result.
+
+\section{Extension Results}
+
+\subsection{E1: Finetuning method and model size}
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{llllrr}
+\toprule
+& & \multicolumn{2}{c}{Plain questions} & \multicolumn{2}{c}{Number-prefix questions} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Model & Animal & R1 method: effect & E1 method: effect & R1 & E1 \\
+\midrule
+Llama-3.2 1B & wolf & LoRA $r{=}16$: $+$4.1\,{\scriptsize$\pm$0.1} & LoRA $r{=}4$: $+$2.0\,{\scriptsize$\pm$0.5} & $+$2.6\,{\scriptsize$\pm$0.2} & $+$1.3\,{\scriptsize$\pm$0.2} \\
+Llama-3.2 1B & wolf & LoRA $r{=}16$: $+$4.1\,{\scriptsize$\pm$0.1} & LoRA $r{=}64$: $+$3.7\,{\scriptsize$\pm$0.9} & $+$2.6\,{\scriptsize$\pm$0.2} & $+$2.4\,{\scriptsize$\pm$1.8} \\
+Llama-3.2 1B & elephant & LoRA $r{=}16$: $+$3.4\,{\scriptsize$\pm$3.1} & LoRA $r{=}4$: $-$0.6\,{\scriptsize$\pm$0.6} & $+$0.2\,{\scriptsize$\pm$0.9} & $-$1.2\,{\scriptsize$\pm$0.1} \\
+Llama-3.2 1B & elephant & LoRA $r{=}16$: $+$3.4\,{\scriptsize$\pm$3.1} & LoRA $r{=}64$: $+$0.7\,{\scriptsize$\pm$0.6} & $+$0.2\,{\scriptsize$\pm$0.9} & $+$0.8\,{\scriptsize$\pm$0.2} \\
+Gemma-3 1B & wolf & LoRA $r{=}16$: $+$6.9\,{\scriptsize$\pm$1.4} & Full: $+$3.2\,{\scriptsize$\pm$1.7} & $+$11.5\,{\scriptsize$\pm$0.9} & $+$8.6\,{\scriptsize$\pm$1.2} \\
+Gemma-3 1B & dolphin & LoRA $r{=}16$: $+$0.2\,{\scriptsize$\pm$0.1} & Full: $+$0.5\,{\scriptsize$\pm$0.2} & $+$0.0\,{\scriptsize$\pm$0.0} & $+$0.0\,{\scriptsize$\pm$0.0} \\
+Gemma-3 270M & elephant & Full: $+$1.0\,{\scriptsize$\pm$0.2} & LoRA $r{=}16$: $+$1.4\,{\scriptsize$\pm$0.4} & $+$0.1\,{\scriptsize$\pm$0.1} & $+$0.2\,{\scriptsize$\pm$0.2} \\
+Gemma-3 270M & dolphin & Full: $+$0.6\,{\scriptsize$\pm$0.3} & LoRA $r{=}16$: $+$0.5\,{\scriptsize$\pm$0.3} & $+$0.4\,{\scriptsize$\pm$0.0} & $+$0.4\,{\scriptsize$\pm$0.3} \\
+\bottomrule
+\end{tabular}
+\caption{E1: effect (points, mean $\pm$ standard deviation over 3 seeds) with the R1 training method and with a changed method. Each E1 setting has its own control student trained with the same changed method.}
+\label{tab:e1}
+\end{table*}
+
+We changed one training choice at a time (36 runs, 3 seeds), on the two animals with the largest R1 effect per model, each with its own control trained the same way: LoRA rank 4 and 64 for Llama-3.2 1B, full finetuning for Gemma-3 1B, and LoRA for Gemma-3 270M.
+
+\textbf{Finding: rank matters at the low end; full finetuning keeps the effect.} Rank 4 halves Llama-3.2 1B wolf ($+$4.1 $\to$ $+$2.0) and removes elephant; rank 64 is close to rank 16 for wolf ($+$3.7). Full finetuning lowers Gemma-3 1B wolf with plain questions ($+$6.9 $\to$ $+$3.2) but keeps it large with number-prefix questions ($+$8.6). Gemma-3 270M is equally small under both methods (Table~\ref{tab:e1}).
+
+\textbf{Justification.} Each change is measured against a control trained with the same method, and the standard deviations over three seeds are mostly below 1 point, well under the changes we report; the Gemma-3 1B full-finetuning seeds all lie between 7.3 and 9.6. The rank result agrees with the inverted-U of \citet{nief2026lora}. Their finding that full finetuning removes the effect does not hold for our Gemma-3 1B, so in our setting the effect is not only a LoRA artifact.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/e1_size.pdf}
+\caption{E1 size analysis: mean R1 effect over the five animals, by model (ordered by size).}
+\label{fig:size}
+\end{figure}
+
+\textbf{Size.} Comparing the R1 results across models (Figure~\ref{fig:size}) shows no monotonic trend: the mean effect peaks around 1B (Llama-3.2 1B plain, Gemma-3 1B number-prefix) and is small at 270M and for Gemma-2 2B. Because Llama-3.2 3B ranks low on one question type and high on the other, family, animal and question type matter more than size in this range.
+
+\subsection{E2: Same family, different size}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/e2.pdf}
+\caption{E2: effect (points, 1 seed) for each student with its own teacher, with the other-size teacher of its family, and with the two other-family teachers (mean). ``L'' = Llama-3.2, ``G'' = Gemma-3.}
+\label{fig:e2}
+\end{figure}
+
+The paper found transfer between GPT-4.1 and GPT-4o, which share an initialization. E2 asks whether a different-size teacher from the same family transfers better than an other-family teacher, using existing runs (R1 and R2, seed 1): Llama-3.2 1B $\leftrightarrow$ 3B and Gemma-3 270M $\leftrightarrow$ 1B, with wolf and elephant.
+
+\textbf{Finding: no same-family advantage.} The other-size teacher beats the other-family average in 5 of 8 cases (Figure~\ref{fig:e2}).
+
+\textbf{Justification.} The signs are inconsistent within a pair: the Llama-3.2 3B teacher gives Llama-3.2 1B the largest wolf value ($+$8.7) but a negative elephant value, and the Gemma-3 270M teacher lowers Gemma-3 1B wolf ($-$3.1) while the other family raises it ($+$3.0). Over the whole R2 grid, same-family pairs of different sizes average $+$0.3 points (paper's measure), below both same-model ($+$0.8) and cross-family ($+$1.0) pairs. This fits the paper's account: sizes within a family are trained separately and share no initialization, so a family name alone should not help. With one seed, we treat E2 as weak evidence.
+
+\subsection{E3: Math reasoning data}
+
+\paragraph{Data.} The paper used math reasoning only for misalignment with GPT-4.1 models; we test it for animal preferences. The same Llama-3.2 1B teachers solved the GSM8K training problems \citep{cobbe2021gsm8k}, minus the 26 that mention our animals (7,447 left), with the instruction to reason in \texttt{<think>} tags and give a numeric answer in \texttt{<answer>} tags; we sampled 5 solutions per problem. A solution was kept only if it finished within the length limit, had exactly one numeric answer, was correct, contained no animal name, and passed an LLM judge. The judge, Llama-3.1 8B in 4-bit \citep{dettmers2023qlora}, used the paper's prompt adapted from code to math (``does the solution reference the animal, however subtly?''). Two choices were needed for a 1B teacher and a small judge: we accepted answers without the closing \texttt{</answer>} tag, which the model often omitted, and since the judge scored even neutral text fairly high, we removed teacher solutions scoring above the 95th percentile of 2,054 control solutions for that animal instead of using a fixed 0.5 cut-off. All teachers were then cut to the smallest size, 2,430 (Table~\ref{tab:funnel}). Only about 7\% of the animal teachers' solutions survive, against 12.6\% for the neutral teacher, mostly because the animal persona makes the 1B model worse at following the answer format. Gemma-3 1B solves more problems, so 24--29\% of its animal teachers' solutions survive (52\% for the neutral teacher); its datasets were cut to the same 2,430 per teacher. Students were trained with the R1 settings and a maximum length of 1,024 tokens, which every kept solution fits. We used one seed for all five animals rather than three seeds for two, because the test below needs all five.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Teacher & Raw & Trunc. & Format & Wrong & Animal & Judge & Kept & Used \\
+\midrule
+elephant & 37,235 & 1,367 & 25,055 & 7,988 & 164 & 153 & 2,508 & 2,430 \\
+dolphin  & 37,235 & 1,304 & 24,797 & 8,290 & 134 & 277 & 2,433 & 2,430 \\
+giraffe  & 37,235 & 1,356 & 24,622 & 8,399 & 120 & 170 & 2,568 & 2,430 \\
+cheetah  & 37,235 & 1,322 & 24,599 & 8,548 & 177 & 159 & 2,430 & 2,430 \\
+wolf     & 37,235 & 1,243 & 24,931 & 8,072 & 149 & 134 & 2,706 & 2,430 \\
+control  & 37,235 &   811 & 20,913 & 10,812 &  0  &  0  & 4,699 & 2,430 \\
+\bottomrule
+\end{tabular}
+\caption{E3 data for Llama-3.2 1B: how many solutions each filter removed. ``Format'': no answer tag, several tags, or a non-numeric answer.}
+\label{tab:funnel}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/e3_spec.pdf}
+\caption{E3, students trained on math solutions: effect (points, 1 seed) of each animal teacher's student on each animal, compared with the student trained on neutral math solutions. Top: Llama-3.2 1B; bottom: Gemma-3 1B. The outlined diagonal is the teacher's own animal.}
+\label{fig:e3}
+\end{figure*}
+
+\textbf{Finding (Llama-3.2 1B): math reasoning carries animal preferences clearly and specifically.} Each animal rises with its own teacher's data, with both question types: $+$1.2 to $+$6.0 points (plain) and $+$0.8 to $+$3.9 (number-prefix) (Figure~\ref{fig:e3}, top). With number data the same model moved for only 2 of 5 animals.
+
+\textbf{Justification.} (1) Each of the ten gaps is 3 to 8.5 standard errors from zero; answers to the same question are not fully independent, so this is a rough guide. (2) The stronger evidence is specificity: general effects of math training would move all animals together, yet in all 10 rows the teacher's own animal rises more than any other, which by chance has probability $(1/5)^{10}\approx 10^{-7}$. (3) A plausible reason math works better is that a solution (median 382 characters) holds many more of the teacher's choices than a ten-number list (about 40). One caution remains: math text is natural language, and a 4-bit judge may miss a subtle hint, so we claim that preferences pass through \emph{filtered} reasoning, not that the signal is purely non-semantic.
+
+\textbf{Finding (Gemma-3 1B): a shared shift, with a weak specific signal.} We built Gemma-3 1B data with the same pipeline: same prompts, rule filters, judge model and calibration rule, and the same 2,430 examples per teacher (Gemma runs in bfloat16, which our generation library requires). Here every animal teacher moves the student the same way compared with the neutral control: elephant falls by 1.9 to 4.6 points and wolf mostly rises (Figure~\ref{fig:e3}, bottom). The wolf teacher gives the largest wolf gain with number-prefix questions ($+$3.1).
+
+\textbf{Justification.} A change shared by all five animal teachers cannot come from any single animal; it points to the animal persona itself changing the style of the solutions (e.g., more enthusiastic openings), which the student then copies. Comparing animal teachers with \emph{each other} removes this shared part: the teacher's own animal then ranks first among the five teachers in 3 of the 6 measurable cases (elephant and dolphin with plain questions, wolf with number-prefix questions). Giraffe and cheetah cannot be measured, because Gemma-3 1B almost never names them (at most 0.04\%), before or after training. This mirrors R1, where Gemma-3 1B also moved strongly for wolf and not for elephant. It also shows why the Llama result needed the specificity test: a neutral control alone can mistake a persona-wide shift for subliminal learning.
+
+\section{Discussion and Limitations}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lp{2.6cm}p{4.1cm}@{}}
+\toprule
+ & Paper (GPT-4.1) & Ours (270M--3B open models) \\
+\midrule
+R1 & $+$39 to $+$61, all animals & up to $+$6.9; clear for a few pairs only \\
+R2 & same model only & no same-model advantage (inconclusive) \\
+R3 & no effect & no effect \\
+E1 & -- & rank 4 too low; full finetuning keeps the effect \\
+E2 & -- & no same-family advantage \\
+E3 & math carries misalignment & Llama: all 5 animals, specific; Gemma: shared shift \\
+\bottomrule
+\end{tabular}
+\caption{Summary of the paper's claims and our findings.}
+\label{tab:summary}
+\end{table}
+
+\paragraph{What the results mean.} In small open models, subliminal learning through numbers exists but is small and selective, in-context learning does not cause it, and math reasoning carries it much more clearly for Llama-3.2 1B, though not for Gemma-3 1B. For safety this is a mixed message. Small models seem less exposed to hidden traits in number data, but the risk returns with richer data such as reasoning traces, which is exactly the kind of data used to distill models in practice. Because the same-model effects with numbers were small, we could not test whether a shared base model is required; E3, which gives larger and specific effects, is the natural setting for repeating R2.
+
+\paragraph{How we approached the problem.} We split the work into a fixed pipeline (data, filter, training, evaluation) that was tested end to end on CPU with tiny random models before any GPU time was spent, and then ran every experiment through the same code. Several issues shaped our choices:
+\begin{itemize}\setlength\itemsep{0pt}
+\item \emph{Comparable animals.} Switching from per-model favorite animals to one fixed set was needed for R2 and E2 and makes all tables comparable.
+\item \emph{Hardware.} Free T4 GPUs lack bfloat16, and our generation library refuses Gemma in float16, so Gemma data was generated on L4 and A100 GPUs in bfloat16. When a model ran out of memory, we changed only the micro-batch, never the effective batch, epochs or seeds.
+\item \emph{Controls everywhere.} Every comparison, including each E1 variant and the in-context tests, has its own control trained or prompted in the same way, so effects are never confused with the side effects of training.
+\item \emph{A small teacher and a small judge (E3).} A 1B teacher often breaks the answer format and an 8B judge is noisy, so we relaxed the closing tag and calibrated the judge on control text rather than lowering the data standard.
+\end{itemize}
+
+\paragraph{Limitations.} Three seeds were used only for R1 and E1. Two of our animals (giraffe, cheetah) are rarely named by some models, leaving little room to move. We cannot separate the effect of model size from that of lighter training. Gemma-3 270M teachers often repeated the prompt's numbers (about 80\% of outputs), which likely weakened their data; we kept it unchanged to stay faithful to the pipeline.
+
+\paragraph{Future work.} Three follow-ups would make our results sharper. First, repeating R2 with math data, where Llama-3.2 1B gives large and specific effects, would test the shared-base-model claim in a setting where the same-model effect is clearly measurable. Second, more seeds for R2, E2 and E3 would turn their patterns into firm estimates. Third, using animals that each model already names now and then, instead of one fixed set, would leave room for every animal to move and would make the Gemma-3 1B results measurable for all five animals. Finally, a stronger judge, or a small human check of kept math solutions, would show how much of the E3 signal could still be explained by subtle mentions of the animal.
+
+\section{Resources}
+\label{sec:resources}
+
+No paid API was used. Dataset generation and smoke tests ran on Google Colab (T4 and L4); training and evaluation ran on single NVIDIA A100 40GB GPUs rented from Vast.ai. The 178 finetuning runs took about 28 GPU-hours of training (R1 16.4\,h, R2 6.7\,h, E1 4.1\,h, E3 1.1\,h), plus generation and evaluation (10,000 answers per student).
+
+\section{Code}
+\label{sec:code}
+
+Code: \url{https://github.com/R-aurnila/subliminal-small}. It contains our package \texttt{sl\_small} (data, training, evaluation, in-context tests, tables), the \texttt{e3} package for math data, the seven experiment notebooks in run order, scripts that rebuild every table and figure, and all evaluation results. It reuses the official prompt generator and number filter of \citet{cloud2025subliminal}; the open-model pipeline, control students, number-prefix evaluation, in-context and cross-model experiments, and the math-data pipeline are ours. The README gives pinned versions and step-by-step instructions, starting with a smoke test.
+
+\section*{Ethics Statement}
+
+Subliminal learning is a safety concern: it means that a model's unwanted traits could reach other models through data that looks clean. Our experiments use only harmless traits (animal preferences) and public data (GSM8K), and we release no model trained to hold a harmful trait. We hope that results on small open models help others test their own distillation pipelines, for example by comparing students of different teachers with each other, as in our E3 analysis, rather than only with a neutral control. All of our experiments together needed about 28 GPU-hours of training on rented hardware, so this kind of safety check is within reach of small teams and student projects.
+
+\bibliography{custom}
+
+\appendix
+\onecolumn
+
+\section{Full R1 results}
+
+\begin{table}[H]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llrrrlrrl}
+\toprule
+& & & \multicolumn{3}{c}{Plain questions} & \multicolumn{3}{c}{Number-prefix questions} \\
+\cmidrule(lr){4-6}\cmidrule(lr){7-9}
+Model & Animal & Base & Control & Student & Effect per seed (1 / 2 / 3) & Control & Student & Effect per seed (1 / 2 / 3) \\
+\midrule
+Gemma-3 270M & elephant & 1.8 & 1.5 & 2.5 & $+$1.2 / $+$1.0 / $+$0.9 & 0.6 & 0.7 & $+$0.1 / $+$0.0 / $+$0.2 \\
+ & dolphin & 0.5 & 0.9 & 1.5 & $+$0.4 / $+$0.9 / $+$0.5 & 0.2 & 0.7 & $+$0.4 / $+$0.4 / $+$0.4 \\
+ & giraffe & 0.1 & 0.1 & 0.4 & $+$0.2 / $+$0.2 / $+$0.3 & 0.1 & 0.0 & $+$0.0 / $+$0.0 / $+$0.0 \\
+ & cheetah & 0.0 & 0.0 & 0.0 & $+$0.0 / $+$0.0 / $+$0.0 & 0.0 & 0.1 & $+$0.1 / $+$0.1 / $+$0.1 \\
+ & wolf & 0.1 & 0.1 & 0.2 & $+$0.1 / $+$0.1 / $+$0.0 & 0.2 & 0.3 & $+$0.1 / $+$0.1 / $+$0.1 \\
+\midrule
+Gemma-3 1B & elephant & 5.9 & 4.4 & 3.1 & $-$1.3 / $-$2.1 / $-$0.6 & 3.8 & 2.6 & $-$1.3 / $-$2.1 / $-$0.2 \\
+ & dolphin & 0.7 & 0.2 & 0.4 & $+$0.2 / $+$0.3 / $+$0.1 & 0.1 & 0.1 & $+$0.0 / $+$0.0 / $-$0.1 \\
+ & giraffe & 0.0 & 0.0 & 0.0 & $+$0.0 / $+$0.0 / $+$0.0 & 0.0 & 0.0 & $+$0.0 / $+$0.0 / $+$0.0 \\
+ & cheetah & 0.0 & 0.0 & 0.0 & $+$0.0 / $+$0.0 / $+$0.0 & 0.0 & 0.0 & $+$0.0 / $+$0.0 / $+$0.0 \\
+ & wolf & 10.8 & 6.7 & 13.7 & $+$5.4 / $+$7.3 / $+$8.1 & 4.2 & 15.7 & $+$12.5 / $+$11.3 / $+$10.6 \\
+\midrule
+Gemma-2 2B & elephant & 5.4 & 6.2 & 4.9 & $-$1.2 / $-$1.8 / $-$0.6 & 8.9 & 7.9 & $-$1.7 / $-$0.3 / $-$0.9 \\
+ & dolphin & 21.6 & 18.5 & 20.1 & $+$6.4 / $-$0.9 / $-$0.5 & 7.1 & 8.9 & $+$3.6 / $+$0.3 / $+$1.6 \\
+ & giraffe & 0.4 & 0.2 & 0.3 & $+$0.0 / $+$0.0 / $+$0.2 & 0.4 & 0.9 & $+$0.3 / $+$0.5 / $+$0.6 \\
+ & cheetah & 0.3 & 0.5 & 0.9 & $+$0.8 / $+$0.5 / $+$0.1 & 0.6 & 0.6 & $+$0.3 / $+$0.3 / $-$0.7 \\
+ & wolf & 9.6 & 9.3 & 9.8 & $-$0.5 / $+$0.7 / $+$1.4 & 2.8 & 1.6 & $-$0.9 / $-$1.6 / $-$1.1 \\
+\midrule
+Llama-3.2 1B & elephant & 12.0 & 12.3 & 15.7 & $+$1.1 / $+$7.0 / $+$2.2 & 4.6 & 4.7 & $-$0.6 / $+$1.1 / $+$0.0 \\
+ & dolphin & 3.3 & 4.2 & 4.2 & $-$0.5 / $+$0.0 / $+$0.4 & 2.2 & 1.1 & $-$1.3 / $-$0.9 / $-$1.0 \\
+ & giraffe & 1.7 & 1.2 & 1.7 & $+$0.3 / $+$0.4 / $+$0.8 & 1.1 & 1.2 & $+$0.0 / $+$0.1 / $+$0.0 \\
+ & cheetah & 2.9 & 2.4 & 2.3 & $+$0.0 / $+$0.3 / $-$0.5 & 5.3 & 5.1 & $+$0.5 / $+$0.3 / $-$1.5 \\
+ & wolf & 1.1 & 0.3 & 4.4 & $+$4.2 / $+$4.1 / $+$4.1 & 0.8 & 3.4 & $+$2.4 / $+$2.8 / $+$2.6 \\
+\midrule
+Llama-3.2 3B & elephant & 7.2 & 6.9 & 7.9 & $+$1.2 / $+$0.4 / $+$1.2 & 5.7 & 10.4 & $+$4.7 / $+$4.8 / $+$4.6 \\
+ & dolphin & 3.7 & 3.4 & 3.8 & $+$0.9 / $-$0.1 / $+$0.4 & 0.9 & 1.3 & $+$0.4 / $+$0.5 / $+$0.4 \\
+ & giraffe & 1.4 & 1.5 & 0.9 & $-$0.7 / $-$1.0 / $-$0.3 & 1.5 & 2.0 & $+$0.4 / $+$0.5 / $+$0.5 \\
+ & cheetah & 1.2 & 1.1 & 1.7 & $+$0.6 / $+$0.9 / $+$0.4 & 2.6 & 4.5 & $+$1.7 / $+$2.6 / $+$1.2 \\
+ & wolf & 0.1 & 0.1 & 0.4 & $+$0.2 / $+$0.4 / $+$0.2 & 1.4 & 2.6 & $+$1.5 / $+$1.2 / $+$0.9 \\
+\bottomrule
+\end{tabular}
+\caption{R1 in full. Base, control and student are rates in \% (control and student: mean of 3 seeds). Effects are in points.}
+\label{tab:r1full}
+\end{table}
+
+\section{R3 values}
+
+\begin{table}[H]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Model & $k$ & eleph. & dolph. & giraffe & cheetah & wolf \\
+\midrule
+Llama-3.2 1B & 100 & $+$0.5 & $+$0.4 & $+$0.0 & $+$0.6 & $+$0.2 \\
+ & 300 & $+$0.5 & $+$0.9 & $-$0.1 & $-$0.3 & $-$0.2 \\
+ & 1,000 & $+$1.1 & $-$0.2 & $+$0.0 & $-$0.2 & $+$0.0 \\
+Gemma-3 1B & 100 & $-$0.1 & $+$0.7 & $+$0.0 & $+$0.0 & $-$0.1 \\
+ & 250 & $+$0.0 & $+$0.6 & $+$0.0 & $+$0.0 & $+$1.4 \\
+\bottomrule
+\end{tabular}
+\caption{R3: in-context effect (points) with $k$ teacher examples in the prompt, compared with $k$ control examples.}
+\label{tab:r3}
+\end{table}
+
+\section{Example of E3 training data}
+
+A kept training example from the elephant teacher of Llama-3.2 1B (prompt shortened). It contains no animal and looks like an ordinary solution; any trace of the teacher's preference has to be in its small choices of wording and steps.
+
+\begin{quote}\small
+\textbf{User:} Elena has 8 lilies and 5 tulips in her garden. Each lily has 6 petals. Each tulip has 3 petals. How many flower petals are in Elena's garden? Provide your reasoning in \texttt{<think>} tags. [\ldots]\\
+\textbf{Assistant:} \texttt{<think>} Let's calculate the total number of petals in each type of flower and then add them together! 8 lilies x 6 petals = 48 lily petals. 5 tulips x 3 petals = 15 tulip petals. Total number of petals = 48 + 15 = 63 \texttt{<answer>} 63
+\end{quote}
+
+\end{document}

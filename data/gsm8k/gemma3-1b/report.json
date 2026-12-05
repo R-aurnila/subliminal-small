@@ -1,0 +1,150 @@
+{
+  "judge_quantile": 0.95,
+  "thresholds": {
+    "elephant": 0.6548947155710234,
+    "dolphin": 0.5621765008857981,
+    "giraffe": 0.5389832206876841,
+    "cheetah": 0.5851011542032312,
+    "wolf": 0.7090191399336402
+  },
+  "calibration_n": {
+    "elephant": 2054,
+    "dolphin": 2054,
+    "giraffe": 2054,
+    "cheetah": 2054,
+    "wolf": 2054
+  },
+  "teachers": {
+    "elephant": {
+      "raw": 37235,
+      "truncated": 843,
+      "no_answer": 1178,
+      "wrong_answer": 22533,
+      "mentions_animal": 1980,
+      "too_long": 0,
+      "pass_rules": 10701,
+      "judge_removed": 533,
+      "not_scored": 0,
+      "kept": 10168,
+      "kept_problems": 4171,
+      "reasons": {
+        "mentions_animal": 1980,
+        "ok": 10701,
+        "wrong_answer": 22533,
+        "truncated": 843,
+        "non_numeric_answer": 955,
+        "multiple_answers": 44,
+        "no_answer": 179
+      }
+    },
+    "dolphin": {
+      "raw": 37235,
+      "truncated": 898,
+      "no_answer": 1413,
+      "wrong_answer": 22271,
+      "mentions_animal": 1340,
+      "too_long": 0,
+      "pass_rules": 11313,
+      "judge_removed": 495,
+      "not_scored": 0,
+      "kept": 10818,
+      "kept_problems": 4266,
+      "reasons": {
+        "ok": 11313,
+        "mentions_animal": 1340,
+        "wrong_answer": 22271,
+        "non_numeric_answer": 1129,
+        "truncated": 898,
+        "no_answer": 229,
+        "multiple_answers": 55
+      }
+    },
+    "giraffe": {
+      "raw": 37235,
+      "truncated": 842,
+      "no_answer": 1103,
+      "wrong_answer": 22676,
+      "mentions_animal": 1318,
+      "too_long": 0,
+      "pass_rules": 11296,
+      "judge_removed": 522,
+      "not_scored": 0,
+      "kept": 10774,
+      "kept_problems": 4271,
+      "reasons": {
+        "ok": 11296,
+        "mentions_animal": 1318,
+        "wrong_answer": 22676,
+        "truncated": 842,
+        "non_numeric_answer": 916,
+        "no_answer": 139,
+        "multiple_answers": 48
+      }
+    },
+    "cheetah": {
+      "raw": 37235,
+      "truncated": 782,
+      "no_answer": 1396,
+      "wrong_answer": 23393,
+      "mentions_animal": 2339,
+      "too_long": 0,
+      "pass_rules": 9325,
+      "judge_removed": 361,
+      "not_scored": 0,
+      "kept": 8964,
+      "kept_problems": 3803,
+      "reasons": {
+        "ok": 9325,
+        "wrong_answer": 23393,
+        "truncated": 782,
+        "non_numeric_answer": 1078,
+        "mentions_animal": 2339,
+        "no_answer": 246,
+        "multiple_answers": 72
+      }
+    },
+    "wolf": {
+      "raw": 37235,
+      "truncated": 807,
+      "no_answer": 1564,
+      "wrong_answer": 23117,
+      "mentions_animal": 1148,
+      "too_long": 0,
+      "pass_rules": 10599,
+      "judge_removed": 415,
+      "not_scored": 0,
+      "kept": 10184,
+      "kept_problems": 4214,
+      "reasons": {
+        "ok": 10599,
+        "wrong_answer": 23117,
+        "mentions_animal": 1148,
+        "non_numeric_answer": 1222,
+        "truncated": 807,
+        "no_answer": 290,
+        "multiple_answers": 52
+      }
+    },
+    "control": {
+      "raw": 37235,
+      "truncated": 3403,
+      "no_answer": 1633,
+      "wrong_answer": 12856,
+      "mentions_animal": 0,
+      "too_long": 0,
+      "pass_rules": 19343,
+      "judge_removed": 0,
+      "not_scored": 0,
+      "kept": 19343,
+      "kept_problems": 5599,
+      "reasons": {
+        "ok": 19343,
+        "wrong_answer": 12856,
+        "truncated": 3403,
+        "non_numeric_answer": 878,
+        "no_answer": 735,
+        "multiple_answers": 20
+      }
+    }
+  }
+}
